@@ -3,9 +3,14 @@
 A modern, fast, and feature-rich desktop application to download videos and audio from **YouTube** and **over 1,000+ supported sites** (TikTok, Twitter/X, Instagram, Reddit, Vimeo, Facebook, Twitch, etc.) powered by **yt-dlp** and **CustomTkinter**.
 
 > **Architected & Developed by:** **Mr. Dipendu Das**  
-> **Edition:** Version 1.0 - Standard edition
+> **Edition:** Version 1.2.0 - Standard edition
 
 ---
+
+
+<img width="1083" height="731" alt="image" src="https://github.com/user-attachments/assets/c23da363-ca6f-4aeb-9d35-98ec2ae491aa" />
+
+
 
 ## ✨ Features
 
