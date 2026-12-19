@@ -42,6 +42,22 @@ def normalize_video_url(url: str) -> str:
         pass
     return url.strip()
 
+def is_playlist_url(url: str) -> bool:
+    """Returns True if the normalized URL points to a playlist/collection rather than a single video."""
+    try:
+        parsed = urllib.parse.urlparse(url.strip())
+        path = parsed.path.lower()
+        qs = urllib.parse.parse_qs(parsed.query)
+        if "youtube.com" in parsed.netloc.lower() or "music.youtube.com" in parsed.netloc.lower():
+            if "/playlist" in path or ("list" in qs and "v" not in qs):
+                return True
+        if "/sets/" in path or "/playlist/" in path or "/playlists/" in path:
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def clean_filename(s: str) -> str:
     """Sanitize filename to avoid invalid characters on Windows."""
     return re.sub(r'[\\/*?:"<>|]', "", s)
@@ -67,6 +83,11 @@ def format_duration(seconds: Optional[int]) -> str:
     if h > 0:
         return f"{h:02d}:{m:02d}:{s:02d}"
     return f"{m:02d}:{s:02d}"
+
+class _UserCancelled(BaseException):
+    """Raised to immediately abort yt-dlp even when ignoreerrors=True is active."""
+    pass
+
 
 class DownloaderCore:
     def __init__(self):
@@ -102,13 +123,14 @@ class DownloaderCore:
             raise Exception("yt-dlp engine is not yet installed. Please restart the app to run setup.")
 
         clean_url = normalize_video_url(url)
+        is_pl = is_playlist_url(clean_url)
 
         ydl_opts = {
             "quiet": True,
             "no_warnings": True,
             "skip_download": True,
-            "extract_flat": False,
-            "noplaylist": True,
+            "extract_flat": "in_playlist",
+            "noplaylist": not is_pl,
             "ignoreerrors": True,
         }
         if self.ffmpeg_location:
@@ -116,18 +138,25 @@ class DownloaderCore:
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(clean_url, download=False)
-            
+            if not info:
+                raise Exception("Could not retrieve video or playlist information.")
+
             # Check if playlist
             is_playlist = "entries" in info and bool(info.get("entries"))
             if is_playlist:
-                entries = list(info.get("entries", []))
+                entries = [e for e in info.get("entries", []) if isinstance(e, dict)]
                 first_entry = entries[0] if entries else {}
+                thumb = first_entry.get("thumbnail")
+                if not thumb and isinstance(first_entry.get("thumbnails"), list) and first_entry["thumbnails"]:
+                    thumb = first_entry["thumbnails"][-1].get("url")
+                if not thumb:
+                    thumb = info.get("thumbnail")
                 return {
                     "is_playlist": True,
                     "title": info.get("title", "Playlist"),
                     "uploader": info.get("uploader") or info.get("channel") or "Various",
-                    "thumbnail": first_entry.get("thumbnail") or info.get("thumbnail"),
-                    "duration": sum((e.get("duration") or 0) for e in entries if isinstance(e, dict)),
+                    "thumbnail": thumb,
+                    "duration": sum((e.get("duration") or 0) for e in entries),
                     "count": len(entries),
                     "extractor": info.get("extractor_key", "Web"),
                     "url": url,
@@ -185,7 +214,7 @@ class DownloaderCore:
 
         def progress_hook(d):
             if self._cancel_requested:
-                raise Exception("Download cancelled by user.")
+                raise _UserCancelled("Download cancelled by user.")
 
             status = d.get("status")
             if status == "downloading":
@@ -198,7 +227,7 @@ class DownloaderCore:
                 if total_bytes > 0:
                     percent = (downloaded_bytes / total_bytes) * 100.0
 
-                if progress_callback:
+                if progress_callback and not self._cancel_requested:
                     progress_callback({
                         "status": "downloading",
                         "percent": percent,
@@ -210,6 +239,8 @@ class DownloaderCore:
                         "info_dict": d.get("info_dict", {})
                     })
             elif status == "finished":
+                if self._cancel_requested:
+                    raise _UserCancelled("Download cancelled by user.")
                 if status_callback:
                     status_callback("Processing / converting file...")
                 if progress_callback:
@@ -219,6 +250,13 @@ class DownloaderCore:
                         "filename": os.path.basename(d.get("filename", ""))
                     })
 
+        def pp_hook(d):
+            if self._cancel_requested:
+                raise _UserCancelled("Download cancelled by user.")
+
+        clean_url = normalize_video_url(url)
+        is_pl = is_playlist_url(clean_url)
+
         # Build format specifier
         if mode == "audio":
             format_spec = "bestaudio/best"
@@ -227,7 +265,10 @@ class DownloaderCore:
                 "preferredcodec": "mp3",
                 "preferredquality": "320" if "320" in quality else "192",
             }]
-            outtmpl = os.path.join(output_dir, "%(title)s.%(ext)s")
+            if is_pl:
+                outtmpl = os.path.join(output_dir, "%(playlist_title|Playlist)s", "%(playlist_index|00)s - %(title)s.%(ext)s")
+            else:
+                outtmpl = os.path.join(output_dir, "%(title)s.%(ext)s")
         else:
             postprocessors = []
             if quality == "best":
@@ -238,18 +279,20 @@ class DownloaderCore:
                     format_spec = f"bestvideo[height<={res_val}]+bestaudio/best[height<={res_val}]/best"
                 except Exception:
                     format_spec = "bestvideo+bestaudio/best"
-            outtmpl = os.path.join(output_dir, "%(title)s [%(resolution)s].%(ext)s")
-
-        clean_url = normalize_video_url(url)
+            if is_pl:
+                outtmpl = os.path.join(output_dir, "%(playlist_title|Playlist)s", "%(playlist_index|00)s - %(title)s [%(resolution)s].%(ext)s")
+            else:
+                outtmpl = os.path.join(output_dir, "%(title)s [%(resolution)s].%(ext)s")
 
         ydl_opts: Dict[str, Any] = {
             "format": format_spec,
             "outtmpl": outtmpl,
             "progress_hooks": [progress_hook],
+            "postprocessor_hooks": [pp_hook],
             "quiet": True,
             "no_warnings": True,
             "nocheckcertificate": True,
-            "noplaylist": True,
+            "noplaylist": not is_pl,
             "ignoreerrors": True,
         }
 
@@ -267,8 +310,21 @@ class DownloaderCore:
             
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(clean_url, download=True)
-                # Determine output filename
-                if info:
+                if self._cancel_requested:
+                    raise _UserCancelled("Download cancelled by user.")
+                if not info:
+                    raise Exception("Failed to download media. The video or playlist may be unavailable.")
+
+                # Determine output filename (handle both single video and playlist entries)
+                if "entries" in info and info["entries"]:
+                    valid_entries = [e for e in info["entries"] if isinstance(e, dict)]
+                    if valid_entries:
+                        first_e = valid_entries[0]
+                        if "requested_downloads" in first_e and first_e["requested_downloads"]:
+                            downloaded_file_path = first_e["requested_downloads"][0].get("filepath")
+                        if not downloaded_file_path:
+                            downloaded_file_path = ydl.prepare_filename(first_e)
+                else:
                     if "requested_downloads" in info and info["requested_downloads"]:
                         downloaded_file_path = info["requested_downloads"][0].get("filepath")
                     if not downloaded_file_path:
@@ -286,6 +342,11 @@ class DownloaderCore:
             self._is_downloading = False
             if completion_callback:
                 completion_callback(True, "Download completed successfully!", downloaded_file_path)
+
+        except _UserCancelled:
+            self._is_downloading = False
+            if completion_callback:
+                completion_callback(False, "Download was cancelled.", None)
 
         except Exception as e:
             self._is_downloading = False

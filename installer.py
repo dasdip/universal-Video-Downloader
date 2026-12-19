@@ -14,7 +14,7 @@ ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
 
 APP_NAME = "Universal Video Downloader"
-APP_VERSION = "1.0"
+APP_VERSION = "1.2.0"
 DEVELOPER = "Mr. Dipendu Das"
 DEFAULT_INSTALL_DIR = os.path.join(
     os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
