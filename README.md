@@ -1,4 +1,4 @@
-# ⚡ Universal Video Downloader (Desktop App)
+# ⚡ Universal Video Downloader (windows App)
 
 A modern, fast, and feature-rich desktop application to download videos and audio from **YouTube** and **over 1,000+ supported sites** (TikTok, Twitter/X, Instagram, Reddit, Vimeo, Facebook, Twitch, etc.) powered by **yt-dlp** and **CustomTkinter**.
 
